@@ -48,7 +48,8 @@ export async function captureActiveEditor(
       const isDark = vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.Dark
         || vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.HighContrast;
       const themePath = resolveCurrentThemePath(isDark);
-      const highlightedHtml = await tokenize(code, languageId, themePath, isDark);
+      const grammars = resolveGrammars(languageId);
+      const highlightedHtml = await tokenize(code, languageId, themePath, isDark, grammars);
 
       // Capture via Webview
       const data: CaptureData = {
@@ -111,4 +112,49 @@ function resolveCurrentThemePath(isDark: boolean): string | null {
   }
 
   return null;
+}
+
+export interface GrammarInfo {
+  scopeName: string;
+  path: string;
+  language?: string;
+  embeddedLanguages?: Record<string, string>;
+}
+
+/**
+ * Find TextMate grammars contributed by installed extensions for the given
+ * languageId. Returns all grammars that are relevant (the main grammar plus
+ * any grammars that may be embedded/referenced).
+ */
+function resolveGrammars(languageId: string): GrammarInfo[] {
+  const grammars: GrammarInfo[] = [];
+  const seen = new Set<string>();
+
+  for (const ext of vscode.extensions.all) {
+    const contributes = ext.packageJSON?.contributes;
+    if (!contributes?.grammars) {
+      continue;
+    }
+    for (const grammar of contributes.grammars) {
+      if (!grammar.scopeName || !grammar.path) {
+        continue;
+      }
+      const absPath = path.join(ext.extensionPath, grammar.path);
+      if (seen.has(grammar.scopeName) || !fs.existsSync(absPath)) {
+        continue;
+      }
+      // Collect grammars matching the language, or any grammar (for embedded references)
+      if (grammar.language === languageId || !grammar.language) {
+        seen.add(grammar.scopeName);
+        grammars.push({
+          scopeName: grammar.scopeName,
+          path: absPath,
+          language: grammar.language,
+          embeddedLanguages: grammar.embeddedLanguages,
+        });
+      }
+    }
+  }
+
+  return grammars;
 }

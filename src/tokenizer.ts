@@ -14,6 +14,7 @@ export interface SemanticToken {
   startChar: number; // 0-based
   length: number;
   color: string;     // CSS hex color
+  explicit: boolean; // true = from theme's semanticTokenColors, false = TextMate fallback
 }
 
 export async function tokenize(
@@ -76,10 +77,10 @@ export async function tokenize(
   const fg = result.fg || (isDark ? "#D4D4D4" : "#000000");
 
   // Merge semantic tokens on top of Shiki tokens
-  const mergedLines = mergeSemanticTokens(result.tokens, semanticTokens);
+  const mergedLines = mergeSemanticTokens(result.tokens, semanticTokens, fg);
 
   // Debug: log line 4 tokens before and after merge
-  const debugLine = 4;
+  const debugLine = 18; // 0-based (= line 19 in editor)
   if (result.tokens.length > debugLine) {
     const { log } = require("./debug");
     log(`\n--- Shiki tokens for line ${debugLine} (BEFORE merge) ---`);
@@ -106,7 +107,8 @@ export async function tokenize(
  */
 function mergeSemanticTokens(
   shikiLines: ThemedToken[][],
-  semanticTokens: SemanticToken[]
+  semanticTokens: SemanticToken[],
+  fg: string
 ): ThemedToken[][] {
   if (semanticTokens.length === 0) {
     return shikiLines;
@@ -134,8 +136,7 @@ function mergeSemanticTokens(
       continue;
     }
 
-    // Split Shiki tokens at semantic token boundaries and apply colors
-    const merged = splitAndOverlay(lineTokens, lineSemantic);
+    const merged = splitAndOverlay(lineTokens, lineSemantic, fg);
     result.push(merged);
   }
 
@@ -144,16 +145,23 @@ function mergeSemanticTokens(
 
 /**
  * Split Shiki tokens where semantic tokens overlap and apply semantic colors.
+ *
+ * - Explicit semantic colors (from theme's semanticTokenColors): always override
+ * - Fallback colors (from TextMate scope mapping): only override when Shiki
+ *   used the default foreground (meaning TextMate didn't specifically color it)
  */
 function splitAndOverlay(
   tokens: ThemedToken[],
-  semantics: SemanticToken[]
+  semantics: SemanticToken[],
+  fg: string
 ): ThemedToken[] {
-  // Build a character-level color map from semantic tokens
+  // Build character-level maps for color and explicitness
   const charColors = new Map<number, string>();
+  const charExplicit = new Map<number, boolean>();
   for (const st of semantics) {
     for (let i = st.startChar; i < st.startChar + st.length; i++) {
       charColors.set(i, st.color);
+      charExplicit.set(i, st.explicit);
     }
   }
 
@@ -164,12 +172,19 @@ function splitAndOverlay(
     const content = token.content;
     const baseColor = token.color || "";
 
-    // Check if any character in this token has a semantic override
+    // Check if any character in this token has an applicable semantic override
+    // Fallback (non-explicit) colors only override when Shiki used the default
+    // foreground, meaning TextMate didn't assign a specific color.
+    const isDefaultColor = !baseColor || baseColor.toLowerCase() === fg.toLowerCase();
+
     let hasOverride = false;
     for (let i = 0; i < content.length; i++) {
       if (charColors.has(charPos + i)) {
-        hasOverride = true;
-        break;
+        const isExplicit = charExplicit.get(charPos + i) ?? false;
+        if (isExplicit || isDefaultColor) {
+          hasOverride = true;
+          break;
+        }
       }
     }
 
@@ -181,11 +196,11 @@ function splitAndOverlay(
 
     // Split token into segments with same color
     let segStart = 0;
-    let segColor = charColors.get(charPos) || baseColor;
+    let segColor = resolveCharColor(charPos, baseColor, isDefaultColor);
 
     for (let i = 1; i <= content.length; i++) {
       const curColor = i < content.length
-        ? (charColors.get(charPos + i) || baseColor)
+        ? resolveCharColor(charPos + i, baseColor, isDefaultColor)
         : null; // sentinel to flush last segment
 
       if (curColor !== segColor) {
@@ -199,6 +214,20 @@ function splitAndOverlay(
           segColor = curColor;
         }
       }
+    }
+
+    function resolveCharColor(pos: number, base: string, isDefault: boolean): string {
+      const semColor = charColors.get(pos);
+      if (!semColor) {
+        return base;
+      }
+      const isExplicit = charExplicit.get(pos) ?? false;
+      // Explicit (from semanticTokenColors): always override
+      // Fallback (from TextMate mapping): only override default-colored tokens
+      if (isExplicit || isDefault) {
+        return semColor;
+      }
+      return base;
     }
 
     charPos += content.length;

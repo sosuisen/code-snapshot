@@ -207,8 +207,9 @@ async function resolveSemanticTokens(
     }
     debugLog(`Semantic tokens: ${tokens.data.length / 5} tokens`);
 
-    // Read semantic token color map from theme
-    const colorMap = readSemanticTokenColors(themePath);
+    // Read semantic token color maps from theme
+    const { explicit: explicitMap, fallback: fallbackMap } = readSemanticTokenColors(themePath);
+    const colorMap = new Map([...fallbackMap, ...explicitMap]);
     debugLog(`Theme path: ${themePath ?? "null"}`);
     debugLog(`Color map (${colorMap.size} entries):`);
     for (const [key, color] of colorMap.entries()) {
@@ -255,21 +256,27 @@ async function resolveSemanticTokens(
 
       // Resolve color: try "type.modifier" first, then "type"
       let color: string | undefined;
+      let isExplicit = false;
       for (const mod of modifiers) {
-        color = colorMap.get(`${typeName}.${mod}`);
+        const key = `${typeName}.${mod}`;
+        color = colorMap.get(key);
         if (color) {
+          isExplicit = explicitMap.has(key);
           break;
         }
       }
       if (!color) {
         color = colorMap.get(typeName);
+        if (color) {
+          isExplicit = explicitMap.has(typeName);
+        }
       }
       if (!color) {
         unmatchedTypes.add(typeName + (modifiers.length ? `.${modifiers.join(".")}` : ""));
         continue;
       }
 
-      result.push({ line, startChar, length, color });
+      result.push({ line, startChar, length, color, explicit: isExplicit });
     }
 
     debugLog(`\nResolved: ${result.length}/${data.length / 5} tokens`);
@@ -292,50 +299,53 @@ async function resolveSemanticTokens(
  * 2. For token types not in `semanticTokenColors`, map them to TextMate scopes
  *    (VS Code's built-in mapping) and look up in the theme's `tokenColors` array.
  */
-function readSemanticTokenColors(themePath: string | null): Map<string, string> {
-  const map = new Map<string, string>();
+function readSemanticTokenColors(themePath: string | null): {
+  explicit: Map<string, string>;
+  fallback: Map<string, string>;
+} {
+  const explicit = new Map<string, string>();
+  const fallback = new Map<string, string>();
   if (!themePath) {
-    return map;
+    return { explicit, fallback };
   }
 
   try {
-    // Collect all theme data (following include chain)
     const semanticColors: Record<string, string> = {};
     const tokenColorRules: Array<{ scopes: string[]; foreground: string }> = [];
     const visited = new Set<string>();
     loadThemeData(themePath, semanticColors, tokenColorRules, visited);
 
-    // 1. Direct semanticTokenColors entries
+    // 1. Direct semanticTokenColors entries (explicit — always override)
     for (const [key, color] of Object.entries(semanticColors)) {
-      map.set(key, color);
+      explicit.set(key, color);
     }
 
-    // 2. For standard semantic types, resolve via TextMate scope fallback
+    // 2. TextMate scope fallback (only override default-colored tokens)
     for (const [semType, tmScopes] of Object.entries(SEMANTIC_TO_TM_SCOPES)) {
-      if (map.has(semType)) {
-        continue; // Already has a direct mapping
-      }
-      const color = resolveTextMateColor(tmScopes, tokenColorRules);
-      if (color) {
-        map.set(semType, color);
-      }
-    }
-
-    // 3. Also add modifier variants (e.g. "variable.readonly")
-    for (const [semKey, tmScopes] of Object.entries(SEMANTIC_MODIFIER_TM_SCOPES)) {
-      if (map.has(semKey)) {
+      if (explicit.has(semType)) {
         continue;
       }
       const color = resolveTextMateColor(tmScopes, tokenColorRules);
       if (color) {
-        map.set(semKey, color);
+        fallback.set(semType, color);
+      }
+    }
+
+    // 3. Modifier variants
+    for (const [semKey, tmScopes] of Object.entries(SEMANTIC_MODIFIER_TM_SCOPES)) {
+      if (explicit.has(semKey)) {
+        continue;
+      }
+      const color = resolveTextMateColor(tmScopes, tokenColorRules);
+      if (color) {
+        fallback.set(semKey, color);
       }
     }
   } catch {
     // Ignore read errors
   }
 
-  return map;
+  return { explicit, fallback };
 }
 
 /**

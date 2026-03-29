@@ -79,24 +79,6 @@ export async function tokenize(
   // Merge semantic tokens on top of Shiki tokens
   const mergedLines = mergeSemanticTokens(result.tokens, semanticTokens, fg);
 
-  // Debug: log line 4 tokens before and after merge
-  const debugLine = 18; // 0-based (= line 19 in editor)
-  if (result.tokens.length > debugLine) {
-    const { log } = require("./debug");
-    log(`\n--- Shiki tokens for line ${debugLine} (BEFORE merge) ---`);
-    let pos = 0;
-    for (const t of result.tokens[debugLine]) {
-      log(`  pos=${pos} len=${t.content.length} color=${t.color} text="${t.content}"`);
-      pos += t.content.length;
-    }
-    log(`--- Merged tokens for line ${debugLine} (AFTER merge) ---`);
-    pos = 0;
-    for (const t of mergedLines[debugLine]) {
-      log(`  pos=${pos} len=${t.content.length} color=${t.color} text="${t.content}"`);
-      pos += t.content.length;
-    }
-  }
-
   // Build HTML
   return buildHtml(mergedLines, bg, fg);
 }

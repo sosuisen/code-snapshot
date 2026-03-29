@@ -58,18 +58,6 @@ export async function captureActiveEditor(
       // Get semantic tokens from VS Code (language server must be running)
       const semanticTokens = await resolveSemanticTokens(document, themePath);
 
-      // Log sample tokens with actual text for position verification
-      const lines = code.split("\n");
-      debugLog("\n--- Sample semantic tokens (first 20) ---");
-      for (let i = 0; i < Math.min(20, semanticTokens.length); i++) {
-        const st = semanticTokens[i];
-        const lineText = lines[st.line] || "";
-        const actual = lineText.substring(st.startChar, st.startChar + st.length);
-        debugLog(
-          `  L${st.line}:${st.startChar} len=${st.length} color=${st.color} text="${actual}"`
-        );
-      }
-
       const highlightedHtml = await tokenize(
         code, languageId, themePath, isDark, grammars, semanticTokens
       );
@@ -164,8 +152,6 @@ function resolveGrammars(languageId: string): GrammarInfo[] {
 /**
  * Fetch semantic tokens from VS Code and resolve their colors using the theme.
  */
-import { log as debugLog, clear as debugClear, show as debugShow } from "./debug";
-
 async function resolveSemanticTokens(
   document: vscode.TextDocument,
   themePath: string | null
@@ -173,51 +159,25 @@ async function resolveSemanticTokens(
   const result: SemanticToken[] = [];
 
   try {
-    debugClear();
-    debugShow();
-
-    let legend: vscode.SemanticTokensLegend | undefined;
-    try {
-      legend = await vscode.commands.executeCommand<vscode.SemanticTokensLegend>(
-        "vscode.provideDocumentSemanticTokensLegend", document.uri
-      );
-    } catch (e) {
-      debugLog(`[ERROR] Legend command failed: ${e}`);
-      return result;
-    }
+    const legend = await vscode.commands.executeCommand<vscode.SemanticTokensLegend>(
+      "vscode.provideDocumentSemanticTokensLegend", document.uri
+    );
     if (!legend) {
-      debugLog("[WARN] No semantic tokens legend available.");
       return result;
     }
-    debugLog(`Legend: ${legend.tokenTypes.length} types [${legend.tokenTypes.join(", ")}]`);
-    debugLog(`Legend modifiers: [${legend.tokenModifiers.join(", ")}]`);
 
-    let tokens: vscode.SemanticTokens | undefined;
-    try {
-      tokens = await vscode.commands.executeCommand<vscode.SemanticTokens>(
-        "vscode.provideDocumentSemanticTokens", document.uri
-      );
-    } catch (e) {
-      debugLog(`[ERROR] Tokens command failed: ${e}`);
-      return result;
-    }
+    const tokens = await vscode.commands.executeCommand<vscode.SemanticTokens>(
+      "vscode.provideDocumentSemanticTokens", document.uri
+    );
     if (!tokens || !tokens.data) {
-      debugLog(`[WARN] No semantic tokens data.`);
       return result;
     }
-    debugLog(`Semantic tokens: ${tokens.data.length / 5} tokens`);
 
     // Read semantic token color maps from theme
     const { explicit: explicitMap, fallback: fallbackMap } = readSemanticTokenColors(themePath);
     const colorMap = new Map([...fallbackMap, ...explicitMap]);
-    debugLog(`Theme path: ${themePath ?? "null"}`);
-    debugLog(`Color map (${colorMap.size} entries):`);
-    for (const [key, color] of colorMap.entries()) {
-      debugLog(`  "${key}" => ${color}`);
-    }
 
     if (colorMap.size === 0) {
-      debugLog("[WARN] Color map is empty — no colors to apply.");
       return result;
     }
 
@@ -225,7 +185,6 @@ async function resolveSemanticTokens(
     const data = tokens.data;
     let line = 0;
     let startChar = 0;
-    const unmatchedTypes = new Set<string>();
 
     for (let i = 0; i < data.length; i += 5) {
       const deltaLine = data[i];
@@ -272,7 +231,6 @@ async function resolveSemanticTokens(
         }
       }
       if (!color) {
-        unmatchedTypes.add(typeName + (modifiers.length ? `.${modifiers.join(".")}` : ""));
         continue;
       }
 
@@ -283,13 +241,8 @@ async function resolveSemanticTokens(
       result.push({ line, startChar, length, color, force });
     }
 
-    debugLog(`\nResolved: ${result.length}/${data.length / 5} tokens`);
-    if (unmatchedTypes.size > 0) {
-      debugLog(`Unmatched types: ${Array.from(unmatchedTypes).join(", ")}`);
-    }
-
-  } catch (e) {
-    debugLog(`[ERROR] Unexpected: ${e}`);
+  } catch {
+    // Semantic tokens not available
   }
 
   return result;

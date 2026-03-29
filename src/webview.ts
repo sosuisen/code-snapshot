@@ -63,11 +63,12 @@ function getWebviewHtml(
 <head>
   <meta charset="UTF-8">
   <style>
-    body {
+    html, body {
       margin: 0;
       padding: 0;
       background: var(--vscode-editor-background);
       color: var(--vscode-editor-foreground);
+      overflow: visible;
     }
   </style>
 </head>

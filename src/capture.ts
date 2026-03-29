@@ -43,8 +43,10 @@ export async function captureActiveEditor(
       cancellable: false,
     },
     async () => {
-      // Tokenize with Shiki
-      const highlightedHtml = await tokenize(code, languageId);
+      // Tokenize with Shiki (use single theme matching current VS Code theme)
+      const isDark = vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.Dark
+        || vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.HighContrast;
+      const highlightedHtml = await tokenize(code, languageId, isDark);
 
       // Capture via Webview
       const data: CaptureData = {

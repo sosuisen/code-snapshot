@@ -4,8 +4,11 @@ let highlighter: Highlighter | undefined;
 
 export async function tokenize(
   code: string,
-  languageId: string
+  languageId: string,
+  isDark: boolean
 ): Promise<string> {
+  const theme = isDark ? "dark-plus" : "light-plus";
+
   if (!highlighter) {
     highlighter = await createHighlighter({
       themes: ["dark-plus", "light-plus"],
@@ -24,10 +27,7 @@ export async function tokenize(
 
   const html = highlighter.codeToHtml(code, {
     lang,
-    themes: {
-      dark: "dark-plus",
-      light: "light-plus",
-    },
+    theme,
   });
 
   return html;

@@ -1,4 +1,4 @@
-import { createHighlighter, type Highlighter, type BundledLanguage } from "shiki";
+import { createHighlighter, type Highlighter, type BundledLanguage, type ThemedToken } from "shiki";
 import type { GrammarInfo } from "./capture";
 import * as fs from "fs";
 
@@ -8,12 +8,20 @@ let loadedGrammarKey: string | undefined;
 
 const CUSTOM_THEME_NAME = "vscode-current";
 
+export interface SemanticToken {
+  line: number;      // 0-based
+  startChar: number; // 0-based
+  length: number;
+  color: string;     // CSS hex color
+}
+
 export async function tokenize(
   code: string,
   languageId: string,
   themePath: string | null,
   isDark: boolean,
-  grammars: GrammarInfo[]
+  grammars: GrammarInfo[],
+  semanticTokens: SemanticToken[]
 ): Promise<string> {
   const useCustomTheme = themePath && fs.existsSync(themePath);
   const grammarKey = grammars.map((g) => g.scopeName).sort().join(",");
@@ -47,36 +55,166 @@ export async function tokenize(
     loadedGrammarKey = grammarKey;
   }
 
-  // Try to load custom grammar from installed extensions
-  const hasCustomGrammar = await tryLoadCustomGrammar(
-    highlighter,
-    languageId,
-    grammars
-  );
-
+  // Load grammar
+  const hasCustomGrammar = await tryLoadCustomGrammar(highlighter, languageId, grammars);
   if (!hasCustomGrammar) {
-    // Fall back to Shiki's built-in grammar
-    let lang: BundledLanguage;
     try {
-      lang = languageId as BundledLanguage;
-      await highlighter.loadLanguage(lang);
+      await highlighter.loadLanguage(languageId as BundledLanguage);
     } catch {
-      lang = "text" as BundledLanguage;
-      await highlighter.loadLanguage(lang);
+      await highlighter.loadLanguage("text" as BundledLanguage);
     }
   }
 
   const theme = useCustomTheme
     ? CUSTOM_THEME_NAME
-    : isDark
-      ? "dark-plus"
-      : "light-plus";
+    : isDark ? "dark-plus" : "light-plus";
 
-  const html = highlighter.codeToHtml(code, {
-    lang: languageId,
-    theme,
-  });
+  // Get structured tokens from Shiki (not HTML)
+  const result = highlighter.codeToTokens(code, { lang: languageId as any, theme });
+  const bg = result.bg || (isDark ? "#1E1E1E" : "#FFFFFF");
+  const fg = result.fg || (isDark ? "#D4D4D4" : "#000000");
 
+  // Merge semantic tokens on top of Shiki tokens
+  const mergedLines = mergeSemanticTokens(result.tokens, semanticTokens);
+
+  // Build HTML
+  return buildHtml(mergedLines, bg, fg);
+}
+
+/**
+ * Merge semantic token colors into Shiki's token array.
+ * Semantic tokens override Shiki token colors at the character level.
+ */
+function mergeSemanticTokens(
+  shikiLines: ThemedToken[][],
+  semanticTokens: SemanticToken[]
+): ThemedToken[][] {
+  if (semanticTokens.length === 0) {
+    return shikiLines;
+  }
+
+  // Index semantic tokens by line for fast lookup
+  const byLine = new Map<number, SemanticToken[]>();
+  for (const st of semanticTokens) {
+    let arr = byLine.get(st.line);
+    if (!arr) {
+      arr = [];
+      byLine.set(st.line, arr);
+    }
+    arr.push(st);
+  }
+
+  const result: ThemedToken[][] = [];
+
+  for (let lineIdx = 0; lineIdx < shikiLines.length; lineIdx++) {
+    const lineTokens = shikiLines[lineIdx];
+    const lineSemantic = byLine.get(lineIdx);
+
+    if (!lineSemantic || lineSemantic.length === 0) {
+      result.push(lineTokens);
+      continue;
+    }
+
+    // Split Shiki tokens at semantic token boundaries and apply colors
+    const merged = splitAndOverlay(lineTokens, lineSemantic);
+    result.push(merged);
+  }
+
+  return result;
+}
+
+/**
+ * Split Shiki tokens where semantic tokens overlap and apply semantic colors.
+ */
+function splitAndOverlay(
+  tokens: ThemedToken[],
+  semantics: SemanticToken[]
+): ThemedToken[] {
+  // Build a character-level color map from semantic tokens
+  const charColors = new Map<number, string>();
+  for (const st of semantics) {
+    for (let i = st.startChar; i < st.startChar + st.length; i++) {
+      charColors.set(i, st.color);
+    }
+  }
+
+  const result: ThemedToken[] = [];
+  let charPos = 0;
+
+  for (const token of tokens) {
+    const content = token.content;
+    const baseColor = token.color || "";
+
+    // Check if any character in this token has a semantic override
+    let hasOverride = false;
+    for (let i = 0; i < content.length; i++) {
+      if (charColors.has(charPos + i)) {
+        hasOverride = true;
+        break;
+      }
+    }
+
+    if (!hasOverride) {
+      result.push(token);
+      charPos += content.length;
+      continue;
+    }
+
+    // Split token into segments with same color
+    let segStart = 0;
+    let segColor = charColors.get(charPos) || baseColor;
+
+    for (let i = 1; i <= content.length; i++) {
+      const curColor = i < content.length
+        ? (charColors.get(charPos + i) || baseColor)
+        : null; // sentinel to flush last segment
+
+      if (curColor !== segColor) {
+        result.push({
+          ...token,
+          content: content.substring(segStart, i),
+          color: segColor,
+        });
+        segStart = i;
+        if (curColor !== null) {
+          segColor = curColor;
+        }
+      }
+    }
+
+    charPos += content.length;
+  }
+
+  return result;
+}
+
+function buildHtml(
+  lines: ThemedToken[][],
+  bg: string,
+  fg: string
+): string {
+  const escaped = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+  let html = `<pre style="background-color:${bg};color:${fg}" tabindex="0"><code>`;
+
+  for (let i = 0; i < lines.length; i++) {
+    html += `<span class="line">`;
+    for (const token of lines[i]) {
+      const color = token.color;
+      if (color && color !== fg) {
+        html += `<span style="color:${color}">${escaped(token.content)}</span>`;
+      } else {
+        html += escaped(token.content);
+      }
+    }
+    html += `</span>`;
+    if (i < lines.length - 1) {
+      html += "\n";
+    }
+  }
+
+  html += `</code></pre>`;
   return html;
 }
 
@@ -85,20 +223,18 @@ async function tryLoadCustomGrammar(
   languageId: string,
   grammars: GrammarInfo[]
 ): Promise<boolean> {
-  // Find the primary grammar for this language
   const primary = grammars.find((g) => g.language === languageId);
   if (!primary) {
     return false;
   }
 
   try {
-    // Check if already loaded
     const loaded = hl.getLoadedLanguages();
     if (loaded.includes(languageId)) {
       return true;
     }
 
-    // Load embedded grammars first (grammars without a language assignment)
+    // Load embedded grammars first
     for (const g of grammars) {
       if (g.language && g.language !== languageId) {
         continue;
@@ -114,11 +250,10 @@ async function tryLoadCustomGrammar(
           scopeName: g.scopeName,
         });
       } catch {
-        // Skip grammars that fail to load
+        // Skip
       }
     }
 
-    // Load the primary grammar
     const content = JSON.parse(fs.readFileSync(primary.path, "utf-8"));
     await hl.loadLanguage({
       ...content,

@@ -359,7 +359,7 @@ function readSemanticTokenColors(themePath: string | null): {
  */
 const SEMANTIC_ONLY_TYPES = new Set([
   "namespace", "type", "struct", "class", "interface", "enum",
-  "typeParameter", "variable", "parameter", "property",
+  "typeParameter", "variable", "property",
   "enumMember", "event", "decorator", "label",
   "annotation", "record", "recordComponent",
 ]);

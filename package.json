@@ -3,6 +3,7 @@
   "displayName": "Code Snapshot",
   "description": "Capture the active editor as a syntax-highlighted PNG image",
   "version": "0.0.1",
+  "license": "MIT",
   "publisher": "your-publisher-id",
   "engines": {
     "vscode": "^1.85.0"

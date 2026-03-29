@@ -1,0 +1,83 @@
+import * as vscode from "vscode";
+import * as path from "path";
+import { tokenize } from "./tokenizer";
+import { captureViaWebview, type CaptureData } from "./webview";
+
+export async function captureActiveEditor(
+  context: vscode.ExtensionContext
+): Promise<void> {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor) {
+    vscode.window.showInformationMessage("No active editor to capture.");
+    return;
+  }
+
+  const document = editor.document;
+  const code = document.getText();
+  const languageId = document.languageId;
+  const lineCount = document.lineCount;
+
+  // Read editor font settings
+  const editorConfig = vscode.workspace.getConfiguration("editor");
+  const fontFamily = editorConfig.get<string>("fontFamily", "Consolas, 'Courier New', monospace");
+  const fontSize = editorConfig.get<number>("fontSize", 14);
+  const rawLineHeight = editorConfig.get<number>("lineHeight", 0);
+  // VS Code uses 0 to mean "automatic" (typically 1.5x fontSize)
+  const lineHeight = rawLineHeight > 0 ? rawLineHeight : Math.round(fontSize * 1.5);
+
+  if (lineCount > 10000) {
+    const proceed = await vscode.window.showWarningMessage(
+      `This file has ${lineCount} lines. Capturing may use significant memory. Continue?`,
+      "Yes",
+      "No"
+    );
+    if (proceed !== "Yes") {
+      return;
+    }
+  }
+
+  await vscode.window.withProgress(
+    {
+      location: vscode.ProgressLocation.Notification,
+      title: "Code Snapshot: Capturing...",
+      cancellable: false,
+    },
+    async () => {
+      // Tokenize with Shiki
+      const highlightedHtml = await tokenize(code, languageId);
+
+      // Capture via Webview
+      const data: CaptureData = {
+        highlightedHtml,
+        lineCount,
+        fontFamily,
+        fontSize,
+        lineHeight,
+      };
+
+      const pngBuffer = await captureViaWebview(context, data);
+
+      // Determine default filename
+      const originalName = document.isUntitled
+        ? "untitled"
+        : path.basename(document.fileName, path.extname(document.fileName));
+      const defaultFilename = `${originalName}-snapshot.png`;
+
+      // Show save dialog
+      const uri = await vscode.window.showSaveDialog({
+        defaultUri: vscode.Uri.file(
+          path.join(
+            vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? "",
+            defaultFilename
+          )
+        ),
+        filters: { "PNG Image": ["png"] },
+      });
+
+      if (uri) {
+        await vscode.workspace.fs.writeFile(uri, pngBuffer);
+        vscode.window.showInformationMessage(`Snapshot saved: ${uri.fsPath}`);
+      }
+    }
+  );
+}

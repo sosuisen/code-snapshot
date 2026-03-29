@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import * as path from "path";
+import * as fs from "fs";
 import { tokenize } from "./tokenizer";
 import { captureViaWebview, type CaptureData } from "./webview";
 
@@ -43,10 +44,11 @@ export async function captureActiveEditor(
       cancellable: false,
     },
     async () => {
-      // Tokenize with Shiki (use single theme matching current VS Code theme)
+      // Detect current theme and try to load its JSON file directly
       const isDark = vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.Dark
         || vscode.window.activeColorTheme.kind === vscode.ColorThemeKind.HighContrast;
-      const highlightedHtml = await tokenize(code, languageId, isDark);
+      const themePath = resolveCurrentThemePath(isDark);
+      const highlightedHtml = await tokenize(code, languageId, themePath, isDark);
 
       // Capture via Webview
       const data: CaptureData = {
@@ -82,4 +84,31 @@ export async function captureActiveEditor(
       }
     }
   );
+}
+
+/**
+ * Try to find the JSON file for the current VS Code color theme.
+ * Looks up the theme contribution from all installed extensions.
+ */
+function resolveCurrentThemePath(isDark: boolean): string | null {
+  const config = vscode.workspace.getConfiguration("workbench");
+  const themeId = config.get<string>("colorTheme", "");
+
+  for (const ext of vscode.extensions.all) {
+    const contributes = ext.packageJSON?.contributes;
+    if (!contributes?.themes) {
+      continue;
+    }
+    for (const theme of contributes.themes) {
+      // Match by label or id
+      if (theme.label === themeId || theme.id === themeId) {
+        const themePath = path.join(ext.extensionPath, theme.path);
+        if (fs.existsSync(themePath)) {
+          return themePath;
+        }
+      }
+    }
+  }
+
+  return null;
 }

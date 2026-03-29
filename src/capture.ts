@@ -442,17 +442,10 @@ function resolveTextMateColor(
   for (const rule of rules) {
     for (const ruleScope of rule.scopes) {
       for (const target of targetScopes) {
-        // Check if ruleScope matches target (prefix match)
+        // TextMate rule: ruleScope matches if it is equal to or a prefix of
+        // the target scope. More specific (longer) rule scopes win.
         if (target === ruleScope || target.startsWith(ruleScope + ".")) {
           const specificity = ruleScope.length;
-          if (specificity > bestSpecificity) {
-            bestSpecificity = specificity;
-            bestColor = rule.foreground;
-          }
-        }
-        // Also check if target is a prefix of ruleScope
-        if (ruleScope === target || ruleScope.startsWith(target + ".")) {
-          const specificity = target.length;
           if (specificity > bestSpecificity) {
             bestSpecificity = specificity;
             bestColor = rule.foreground;

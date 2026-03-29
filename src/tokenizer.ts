@@ -1,6 +1,7 @@
 import { createHighlighter, type Highlighter, type BundledLanguage, type ThemedToken } from "shiki";
 import type { GrammarInfo } from "./capture";
 import * as fs from "fs";
+import * as path from "path";
 
 let highlighter: Highlighter | undefined;
 let loadedThemePath: string | undefined;
@@ -41,7 +42,7 @@ export async function tokenize(
     const themes: any[] = ["dark-plus", "light-plus"];
 
     if (useCustomTheme) {
-      const themeJson = JSON.parse(fs.readFileSync(themePath, "utf-8"));
+      const themeJson = loadAndMergeTheme(themePath);
       themeJson.name = CUSTOM_THEME_NAME;
       themes.push(themeJson);
       loadedThemePath = themePath;
@@ -76,6 +77,24 @@ export async function tokenize(
 
   // Merge semantic tokens on top of Shiki tokens
   const mergedLines = mergeSemanticTokens(result.tokens, semanticTokens);
+
+  // Debug: log line 4 tokens before and after merge
+  const debugLine = 4;
+  if (result.tokens.length > debugLine) {
+    const { log } = require("./debug");
+    log(`\n--- Shiki tokens for line ${debugLine} (BEFORE merge) ---`);
+    let pos = 0;
+    for (const t of result.tokens[debugLine]) {
+      log(`  pos=${pos} len=${t.content.length} color=${t.color} text="${t.content}"`);
+      pos += t.content.length;
+    }
+    log(`--- Merged tokens for line ${debugLine} (AFTER merge) ---`);
+    pos = 0;
+    for (const t of mergedLines[debugLine]) {
+      log(`  pos=${pos} len=${t.content.length} color=${t.color} text="${t.content}"`);
+      pos += t.content.length;
+    }
+  }
 
   // Build HTML
   return buildHtml(mergedLines, bg, fg);
@@ -265,6 +284,64 @@ async function tryLoadCustomGrammar(
   } catch {
     return false;
   }
+}
+
+/**
+ * Load a VS Code theme JSON and recursively merge its `include` chain.
+ * Parent tokenColors come first (child overrides parent).
+ */
+function loadAndMergeTheme(themePath: string): any {
+  const visited = new Set<string>();
+  return mergeThemeChain(themePath, visited);
+}
+
+function mergeThemeChain(themePath: string, visited: Set<string>): any {
+  if (visited.has(themePath) || !fs.existsSync(themePath)) {
+    return {};
+  }
+  visited.add(themePath);
+
+  const theme = JSON.parse(fs.readFileSync(themePath, "utf-8"));
+
+  if (!theme.include) {
+    return theme;
+  }
+
+  // Load parent theme
+  const parentPath = path.resolve(path.dirname(themePath), theme.include);
+  const parent = mergeThemeChain(parentPath, visited);
+
+  // Merge: parent is the base, child overrides
+  const merged: any = { ...parent };
+
+  // Child's top-level properties override parent (except tokenColors which merge)
+  for (const key of Object.keys(theme)) {
+    if (key === "include") {
+      continue;
+    }
+    if (key === "tokenColors") {
+      // Concatenate: parent rules first, then child overrides
+      merged.tokenColors = [
+        ...(parent.tokenColors || []),
+        ...(theme.tokenColors || []),
+      ];
+    } else if (key === "colors") {
+      // Merge colors object (child overrides parent)
+      merged.colors = { ...(parent.colors || {}), ...(theme.colors || {}) };
+    } else if (key === "semanticTokenColors") {
+      merged.semanticTokenColors = {
+        ...(parent.semanticTokenColors || {}),
+        ...(theme.semanticTokenColors || {}),
+      };
+    } else {
+      merged[key] = theme[key];
+    }
+  }
+
+  // Remove include from merged result
+  delete merged.include;
+
+  return merged;
 }
 
 export function disposeHighlighter(): void {

@@ -152,6 +152,8 @@ function resolveGrammars(languageId: string): GrammarInfo[] {
 /**
  * Fetch semantic tokens from VS Code and resolve their colors using the theme.
  */
+const log = vscode.window.createOutputChannel("Code Snapshot");
+
 async function resolveSemanticTokens(
   document: vscode.TextDocument,
   themePath: string | null
@@ -159,22 +161,24 @@ async function resolveSemanticTokens(
   const result: SemanticToken[] = [];
 
   try {
+    log.clear();
+    log.show(true);
+
     let legend: vscode.SemanticTokensLegend | undefined;
     try {
       legend = await vscode.commands.executeCommand<vscode.SemanticTokensLegend>(
         "vscode.provideDocumentSemanticTokensLegend", document.uri
       );
     } catch (e) {
-      vscode.window.showWarningMessage(`[Code Snapshot] Legend failed: ${e}`);
+      log.appendLine(`[ERROR] Legend command failed: ${e}`);
       return result;
     }
     if (!legend) {
-      vscode.window.showInformationMessage("[Code Snapshot] No semantic tokens legend available.");
+      log.appendLine("[WARN] No semantic tokens legend available.");
       return result;
     }
-    vscode.window.showInformationMessage(
-      `[Code Snapshot] Legend: ${legend.tokenTypes.length} types, ${legend.tokenModifiers.length} modifiers`
-    );
+    log.appendLine(`Legend: ${legend.tokenTypes.length} types [${legend.tokenTypes.join(", ")}]`);
+    log.appendLine(`Legend modifiers: [${legend.tokenModifiers.join(", ")}]`);
 
     let tokens: vscode.SemanticTokens | undefined;
     try {
@@ -182,44 +186,33 @@ async function resolveSemanticTokens(
         "vscode.provideDocumentSemanticTokens", document.uri
       );
     } catch (e) {
-      vscode.window.showWarningMessage(`[Code Snapshot] Tokens failed: ${e}`);
+      log.appendLine(`[ERROR] Tokens command failed: ${e}`);
       return result;
     }
     if (!tokens || !tokens.data) {
-      vscode.window.showInformationMessage(
-        `[Code Snapshot] No semantic tokens data. tokens=${!!tokens}, data=${!!(tokens as any)?.data}`
-      );
+      log.appendLine(`[WARN] No semantic tokens data.`);
       return result;
     }
-    vscode.window.showInformationMessage(
-      `[Code Snapshot] Semantic tokens: ${tokens.data.length / 5} tokens`
-    );
+    log.appendLine(`Semantic tokens: ${tokens.data.length / 5} tokens`);
 
     // Read semantic token color map from theme
     const colorMap = readSemanticTokenColors(themePath);
-    vscode.window.showInformationMessage(
-      `[Code Snapshot] Theme color map: ${colorMap.size} entries, themePath=${themePath ?? "null"}`
-    );
-
-    // If theme file has no semanticTokenColors, build a default map from
-    // VS Code's well-known Dark+/Light+ semantic colors
-    if (colorMap.size === 0) {
-      const config = vscode.workspace.getConfiguration("workbench");
-      const themeId = config.get<string>("colorTheme", "");
-      vscode.window.showInformationMessage(
-        `[Code Snapshot] colorTheme setting = "${themeId}"`
-      );
+    log.appendLine(`Theme path: ${themePath ?? "null"}`);
+    log.appendLine(`Color map (${colorMap.size} entries):`);
+    for (const [key, color] of colorMap.entries()) {
+      log.appendLine(`  "${key}" => ${color}`);
     }
 
     if (colorMap.size === 0) {
+      log.appendLine("[WARN] Color map is empty — no colors to apply.");
       return result;
     }
 
-    // Decode delta-encoded tokens: each token is 5 ints
-    // [deltaLine, deltaStartChar, length, tokenType, tokenModifiers]
+    // Decode delta-encoded tokens
     const data = tokens.data;
     let line = 0;
     let startChar = 0;
+    const unmatchedTypes = new Set<string>();
 
     for (let i = 0; i < data.length; i += 5) {
       const deltaLine = data[i];
@@ -260,40 +253,20 @@ async function resolveSemanticTokens(
         color = colorMap.get(typeName);
       }
       if (!color) {
+        unmatchedTypes.add(typeName + (modifiers.length ? `.${modifiers.join(".")}` : ""));
         continue;
       }
 
       result.push({ line, startChar, length, color });
     }
 
-    // Diagnostic: show what matched and what didn't
-    const totalTokens = data.length / 5;
-    const unmatchedTypes = new Set<string>();
-    let unmatchedCount = 0;
-    // Re-scan to find unmatched types
-    {
-      let dLine = 0; let dChar = 0;
-      for (let i = 0; i < data.length; i += 5) {
-        const tIdx = data[i + 3];
-        const tName = legend.tokenTypes[tIdx];
-        if (tName && !colorMap.has(tName)) {
-          unmatchedTypes.add(tName);
-          unmatchedCount++;
-        }
-      }
+    log.appendLine(`\nResolved: ${result.length}/${data.length / 5} tokens`);
+    if (unmatchedTypes.size > 0) {
+      log.appendLine(`Unmatched types: ${Array.from(unmatchedTypes).join(", ")}`);
     }
-    const mapKeys = Array.from(colorMap.keys()).slice(0, 15).join(", ");
-    const unmatchedList = Array.from(unmatchedTypes).slice(0, 15).join(", ");
-    vscode.window.showInformationMessage(
-      `[Code Snapshot] Resolved ${result.length}/${totalTokens} tokens. ` +
-      `Unmatched types(${unmatchedCount}): [${unmatchedList}]`
-    );
-    vscode.window.showInformationMessage(
-      `[Code Snapshot] Color map keys: [${mapKeys}]`
-    );
 
   } catch (e) {
-    vscode.window.showWarningMessage(`[Code Snapshot] Semantic token error: ${e}`);
+    log.appendLine(`[ERROR] Unexpected: ${e}`);
   }
 
   return result;
@@ -382,6 +355,11 @@ const SEMANTIC_TO_TM_SCOPES: Record<string, string[]> = {
   event: ["variable.other.event"],
   decorator: ["entity.name.decorator"],
   label: ["entity.name.label"],
+  modifier: ["storage.modifier", "keyword"],
+  annotation: ["storage.type.annotation", "meta.annotation"],
+  annotationMember: ["entity.name.function"],
+  record: ["entity.name.type.record", "entity.name.type.class"],
+  recordComponent: ["variable.parameter"],
 };
 
 /**

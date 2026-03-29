@@ -276,7 +276,11 @@ async function resolveSemanticTokens(
         continue;
       }
 
-      result.push({ line, startChar, length, color, explicit: isExplicit });
+      // Force override when:
+      // 1. Theme has explicit semanticTokenColors entry, OR
+      // 2. Token type provides semantic info TextMate can't distinguish
+      const force = isExplicit || SEMANTIC_ONLY_TYPES.has(typeName);
+      result.push({ line, startChar, length, color, force });
     }
 
     debugLog(`\nResolved: ${result.length}/${data.length / 5} tokens`);
@@ -347,6 +351,18 @@ function readSemanticTokenColors(themePath: string | null): {
 
   return { explicit, fallback };
 }
+
+/**
+ * Token types that provide semantic information TextMate grammars can't
+ * distinguish (e.g. class name vs variable name in the same scope).
+ * For these types, fallback colors always override Shiki's base color.
+ */
+const SEMANTIC_ONLY_TYPES = new Set([
+  "namespace", "type", "struct", "class", "interface", "enum",
+  "typeParameter", "variable", "parameter", "property",
+  "enumMember", "event", "decorator", "label",
+  "annotation", "record", "recordComponent",
+]);
 
 /**
  * VS Code's built-in mapping: semantic token type → TextMate scopes.

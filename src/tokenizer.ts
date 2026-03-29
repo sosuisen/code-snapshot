@@ -14,7 +14,7 @@ export interface SemanticToken {
   startChar: number; // 0-based
   length: number;
   color: string;     // CSS hex color
-  explicit: boolean; // true = from theme's semanticTokenColors, false = TextMate fallback
+  force: boolean;    // true = always override Shiki's color
 }
 
 export async function tokenize(
@@ -155,13 +155,12 @@ function splitAndOverlay(
   semantics: SemanticToken[],
   fg: string
 ): ThemedToken[] {
-  // Build character-level maps for color and explicitness
   const charColors = new Map<number, string>();
-  const charExplicit = new Map<number, boolean>();
+  const charForce = new Map<number, boolean>();
   for (const st of semantics) {
     for (let i = st.startChar; i < st.startChar + st.length; i++) {
       charColors.set(i, st.color);
-      charExplicit.set(i, st.explicit);
+      charForce.set(i, st.force);
     }
   }
 
@@ -180,8 +179,8 @@ function splitAndOverlay(
     let hasOverride = false;
     for (let i = 0; i < content.length; i++) {
       if (charColors.has(charPos + i)) {
-        const isExplicit = charExplicit.get(charPos + i) ?? false;
-        if (isExplicit || isDefaultColor) {
+        const isForce = charForce.get(charPos + i) ?? false;
+        if (isForce || isDefaultColor) {
           hasOverride = true;
           break;
         }
@@ -221,10 +220,10 @@ function splitAndOverlay(
       if (!semColor) {
         return base;
       }
-      const isExplicit = charExplicit.get(pos) ?? false;
-      // Explicit (from semanticTokenColors): always override
-      // Fallback (from TextMate mapping): only override default-colored tokens
-      if (isExplicit || isDefault) {
+      const isForce = charForce.get(pos) ?? false;
+      // Force (explicit semanticTokenColors or semantic-only types): always override
+      // Non-force (TextMate-identifiable types like method/keyword): only override default
+      if (isForce || isDefault) {
         return semColor;
       }
       return base;

@@ -63,9 +63,28 @@ async function main() {
     // Reset any Shiki <pre> margins
     codeColumn.style.margin = "0";
 
+    // File path header
+    const header = document.createElement("div");
+    header.textContent = data.relativePath;
+    header.style.fontFamily = data.fontFamily;
+    header.style.fontSize = (data.fontSize * 0.85) + "px";
+    header.style.color = "var(--vscode-editorLineNumber-foreground, #858585)";
+    header.style.padding = "8px 16px 4px 16px";
+    header.style.background = container.style.background;
+    header.style.whiteSpace = "nowrap";
+
+    // Wrap header + code in an outer container
+    const outer = document.createElement("div");
+    outer.style.display = "inline-block";
+    outer.style.width = "max-content";
+    outer.style.minWidth = "100%";
+    outer.style.background = container.style.background;
+
     container.appendChild(lineNumbers);
     container.appendChild(codeColumn);
-    root.appendChild(container);
+    outer.appendChild(header);
+    outer.appendChild(container);
+    root.appendChild(outer);
 
     // Wait a frame for rendering to complete
     await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -73,11 +92,11 @@ async function main() {
 
     // Capture as PNG — use scrollWidth/scrollHeight to capture the full
     // content even if it overflows the Webview viewport.
-    const dataUrl = await toPng(container, {
+    const dataUrl = await toPng(outer, {
       pixelRatio: 2,
-      width: container.scrollWidth,
-      height: container.scrollHeight,
-      backgroundColor: container.style.background,
+      width: outer.scrollWidth,
+      height: outer.scrollHeight,
+      backgroundColor: outer.style.background,
     });
 
     // Strip data URL prefix to get raw base64

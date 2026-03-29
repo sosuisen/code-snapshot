@@ -7,6 +7,7 @@ export interface CaptureData {
   fontFamily: string;
   fontSize: number;
   lineHeight: number;
+  relativePath: string;
 }
 
 export function captureViaWebview(

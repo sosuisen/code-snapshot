@@ -62,12 +62,24 @@ export async function captureActiveEditor(
         code, languageId, themePath, isDark, grammars, semanticTokens
       );
 
+      // Compute relative path from workspace root
+      const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      let relativePath: string;
+      if (document.isUntitled) {
+        relativePath = "untitled";
+      } else if (workspaceRoot) {
+        relativePath = path.relative(workspaceRoot, document.fileName).replace(/\\/g, "/");
+      } else {
+        relativePath = path.basename(document.fileName);
+      }
+
       const data: CaptureData = {
         highlightedHtml,
         lineCount,
         fontFamily,
         fontSize,
         lineHeight,
+        relativePath,
       };
 
       const pngBuffer = await captureViaWebview(context, data);
